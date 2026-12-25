@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>迷你坦克大战</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;touch-action:none}
+#app{height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);gap:8px}
+header{display:flex;justify-content:space-between;align-items:center;min-height:42px;font-weight:800}
+header small{font-weight:500;color:#a8bdc8}
+#stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+canvas{display:block;max-width:100%;max-height:100%;width:auto;height:auto;aspect-ratio:1/1;border:3px solid #56717d;border-radius:10px;background:#17252b;image-rendering:pixelated;box-shadow:0 8px 30px #0008}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#071116c9;border-radius:10px;text-align:center;padding:24px}
+.panel{max-width:300px}.panel h1{font-size:28px;margin:0 0 8px}.panel p{color:#c2d0d6;line-height:1.5}
+button{border:0;color:white;font-weight:800;background:#e65b35;border-radius:14px;padding:13px 20px;font-size:16px;box-shadow:0 4px 0 #9f351d}
+#controls{display:flex;align-items:center;justify-content:space-between;gap:12px;height:148px;max-height:22vh;padding:4px 2px 8px}
+.pad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,42px);gap:4px}
+.ctrl{background:#263b45;border:1px solid #58717b;border-radius:12px;color:#fff;font-size:20px;font-weight:900;box-shadow:0 3px 0 #14242b;touch-action:none;user-select:none}
+.ctrl:active,.ctrl.on{background:#45616d;transform:translateY(2px);box-shadow:0 1px 0 #14242b}
+.blank{visibility:hidden}
+#fire{width:100px;height:100px;border-radius:50%;background:#d94b35;border:4px solid #ff9b76;font-size:18px;box-shadow:0 5px 0 #8e2c20}
+.hint{text-align:center;color:#91a6b0;font-size:11px;padding-bottom:4px}
+@media (max-height:620px){#controls{height:112px}.pad{grid-template-columns:repeat(3,40px);grid-template-rows:repeat(3,34px)}#fire{width:78px;height:78px}}
+</style>
+</head>
+<body>
+<div id="app">
+<header><div>🛡️ 迷你坦克大战</div><div><span id="score">得分 0</span>　<span id="lives">❤️ 3</span></div></header>
+<div id="stage">
+<canvas id="game" width="480" height="480"></canvas>
+<div id="overlay"><div class="panel"><h1>坦克出击！</h1><p>击败敌方坦克，保护基地。<br>方向键移动，红色按钮开火。</p><button id="start">开始游戏</button></div></div>
+</div>
+<div id="controls">
+<div class="pad">
+<div class="blank"></div><button class="ctrl" data-key="up">▲</button><div class="blank"></div>
+<button class="ctrl" data-key="left">◀</button><div class="blank"></div><button class="ctrl" data-key="right">▶</button>
+<div class="blank"></div><button class="ctrl" data-key="down">▼</button><div class="blank"></div>
+</div>
+<button id="fire">开火<br>●</button>
+</div>
+<div class="hint">小提示：边移动边开火；清除敌人即可获胜！</div>
+</div>
+<script>
+(()=>{
+const c=document.getElementById('game'),ctx=c.getContext('2d'),overlay=document.getElementById('overlay');
+const scoreEl=document.getElementById('score'),livesEl=document.getElementById('lives');
+const N=15,S=32,keys={};let map=[],player,enemies=[],bullets=[],score=0,lives=3,running=false,won=false,last=0,spawn=0;
+const walls=[[3,3],[4,3],[10,3],[11,3],[3,10],[4,10],[10,10],[11,10],[6,6],[8,6],[6,8],[8,8],[1,7],[13,7]];
+function reset(){
+ map=Array.from({length:N},()=>Array(N).fill(0));walls.forEach(([x,y])=>map[y][x]=1);
+ player={x:7*S+4,y:12*S+4,dir:'up',cool:0};enemies=[];bullets=[];score=0;lives=3;spawn=0;won=false;
+ for(let i=0;i<3;i++)addEnemy();updateHud();
+}
+function addEnemy(){const spots=[[1,1],[7,1],[13,1]];let [x,y]=spots[Math.floor(Math.random()*spots.length)];if(!enemies.some(e=>Math.abs(e.x-x*S)<30))enemies.push({x:x*S+4,y:y*S+4,dir:'down',cool:40+Math.random()*60,turn:0});}
+function updateHud(){scoreEl.textContent='得分 '+score;livesEl.textContent='❤️ '+lives;}
+function blocked(x,y){
+ const pts=[[x+3,y+3],[x+25,y+3],[x+3,y+25],[x+25,y+25]];
+ return pts.some(([px,py])=>px<0||py<0||px>=480||py>=480||map[Math.floor(py/S)]?.[Math.floor(px/S)]===1);
+}
+function move(t,dir,speed){
+ const d={up:[0,-speed],down:[0,speed],left:[-speed,0],right:[speed,0]}[dir];t.dir=dir;
+ let nx=t.x+d[0],ny=t.y+d[1];if(!blocked(nx,ny)){t.x=nx;t.y=ny;}
+}
+function shoot(t,enemy=false){if(t.cool>0)return;t.cool=enemy?75:17;let v={up:[0,-8],down:[0,8],left:[-8,0],right:[8,0]}[t.dir];bullets.push({x:t.x+14,y:t.y+14,vx:v[0],vy:v[1],enemy});}
+function hit(b){
+ if(b.x<0||b.y<0||b.x>480||b.y>480)return true;
+ if(map[Math.floor(b.y/S)]?.[Math.floor(b.x/S)]===1)return true;
+ if(!b.enemy&&enemies.some(e=>b.x>e.x&&b.x<e.x+28&&b.y>e.y&&b.y<e.y+28)){enemies=enemies.filter(e=>!(b.x>e.x&&b.x<e.x+28&&b.y>e.y&&b.y<e.y+28));score+=100;updateHud();return true;}
+ if(b.enemy&&b.x>player.x&&b.x<player.x+28&&b.y>player.y&&b.y<player.y+28){lives--;updateHud();if(lives<=0)end(false);return true;}
+ return false;
+}
+function drawTank(t,color){
+ ctx.save();ctx.translate(t.x+16,t.y+16);ctx.rotate(({up:0,right:Math.PI/2,down:Math.PI,left:-Math.PI/2})[t.dir]);
+ ctx.fillStyle=color;ctx.fillRect(-13,-13,26,26);ctx.fillStyle='#17252b';ctx.fillRect(-15,-12,5,24);ctx.fillRect(10,-12,5,24);
+ ctx.fillStyle=color==='#69d391'?'#c4ffd8':'#ffb19a';ctx.fillRect(-5,-8,10,16);ctx.fillStyle='#e9f2d0';ctx.fillRect(-2,-18,4,15);ctx.restore();
+}
+function draw(){
+ ctx.fillStyle='#17252b';ctx.fillRect(0,0,480,480);
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){if(map[y][x]){ctx.fillStyle='#8b6b4a';ctx.fillRect(x*S+1,y*S+1,30,30);ctx.fillStyle='#b28a60';ctx.fillRect(x*S+4,y*S+4,24,5);}}
+ // base
+ ctx.fillStyle='#e7c85a';ctx.fillRect(7*S+5,14*S+5,22,22);ctx.fillStyle='#5b4420';ctx.fillText('★',7*S+10,14*S+21);
+ drawTank(player,'#69d391');enemies.forEach(e=>drawTank(e,'#e65b55'));
+ bullets.forEach(b=>{ctx.fillStyle=b.enemy?'#ffad70':'#fff1a6';ctx.beginPath();ctx.arc(b.x,b.y,4,0,Math.PI*2);ctx.fill();});
+}
+function end(win){running=false;won=win;overlay.style.display='flex';overlay.innerHTML=`<div class="panel"><h1>${win?'🎉 胜利！':'💥 游戏结束'}</h1><p>本局得分：${score}<br>${win?'你成功守住了阵地！':'再试一次，调整走位！'}</p><button id="start">再玩一次</button></div>`;document.getElementById('start').onclick=start;}
+function tick(ts){
+ if(!running)return;let dt=Math.min(32,ts-last||16);last=ts;
+ if(keys.up)move(player,'up',3);else if(keys.down)move(player,'down',3);else if(keys.left)move(player,'left',3);else if(keys.right)move(player,'right',3);
+ if(keys.fire)shoot(player);if(player.cool>0)player.cool--;
+ enemies.forEach(e=>{if(e.cool>0)e.cool--;e.turn--;if(e.turn<=0){e.dir=['down','left','right'][Math.floor(Math.random()*3)];e.turn=35+Math.random()*65;}move(e,e.dir,1.1);if(Math.random()<.012)shoot(e,true);});
+ bullets=bullets.filter(b=>{b.x+=b.vx;b.y+=b.vy;return !hit(b);});
+ spawn++;if(spawn>500&&enemies.length<3){addEnemy();spawn=0;}
+ draw();
+ if(enemies.length===0){end(true);return;}
+ requestAnimationFrame(tick);
+}
+function start(){reset();overlay.style.display='none';running=true;last=performance.now();requestAnimationFrame(tick);}
+document.getElementById('start').onclick=start;
+document.querySelectorAll('[data-key]').forEach(btn=>{
+ const k=btn.dataset.key;const on=e=>{e.preventDefault();keys[k]=true;btn.classList.add('on');};
+ const off=e=>{e.preventDefault();keys[k]=false;btn.classList.remove('on');};
+ btn.addEventListener('pointerdown',on);btn.addEventListener('pointerup',off);btn.addEventListener('pointercancel',off);btn.addEventListener('pointerleave',off);
+});
+const fire=document.getElementById('fire');fire.addEventListener('pointerdown',e=>{e.preventDefault();keys.fire=true;fire.classList.add('on');});['pointerup','pointercancel','pointerleave'].forEach(ev=>fire.addEventListener(ev,e=>{keys.fire=false;fire.classList.remove('on');}));
+document.addEventListener('contextmenu',e=>e.preventDefault());reset();draw();
+})();
+</script>
+</body></html>
